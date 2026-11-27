@@ -224,19 +224,27 @@ export default function HomePage() {
     if (error) {
       console.error("Error cargando transacciones:", error.message || error);
     } else if (data) {
-      const normalizadas = (data as Partial<Transaccion>[]).map((item) => ({
-        id: Number(item.id),
-        tipo: item.tipo === "egreso" ? "egreso" : "ingreso",
-        monto: Number(item.monto || 0),
-        categoria: item.categoria || "General",
-        descripcion: item.descripcion ?? null,
-        fecha: item.fecha || "",
-        ambito: (item.ambito === "casa" ? "casa" : "negocio") as AmbitoTransaccion,
-        rubro: (item.rubro ||
-          (item.tipo === "ingreso" ? "venta" : "general")) as RubroTransaccion,
-        medio_pago: (item.medio_pago || "efectivo") as MedioPago,
-        creado_en: item.creado_en,
-      }));
+      const normalizadas: Transaccion[] = (
+        data as Partial<Transaccion>[]
+      ).map((item) => {
+        const tipoSeguro: "ingreso" | "egreso" =
+          item.tipo === "egreso" ? "egreso" : "ingreso";
+        return {
+          id: Number(item.id),
+          tipo: tipoSeguro,
+          monto: Number(item.monto || 0),
+          categoria: item.categoria || "General",
+          descripcion: item.descripcion ?? null,
+          fecha: item.fecha || "",
+          ambito: (item.ambito === "casa"
+            ? "casa"
+            : "negocio") as AmbitoTransaccion,
+          rubro: (item.rubro ||
+            (tipoSeguro === "ingreso" ? "venta" : "general")) as RubroTransaccion,
+          medio_pago: (item.medio_pago || "efectivo") as MedioPago,
+          creado_en: item.creado_en,
+        };
+      });
       setTransacciones(normalizadas);
     }
     setCargando(false);
@@ -376,16 +384,14 @@ export default function HomePage() {
         defval: "",
       });
 
-      const fechaFallback =
-        fecha || new Date().toISOString().slice(0, 10);
+      const fechaFallback = fecha || new Date().toISOString().slice(0, 10);
 
       const registrosAInsertar: Omit<Transaccion, "id" | "creado_en">[] = [];
 
       for (const row of rows) {
-        const lowerEntries = Object.entries(row).map(([k, v]) => [
-          k.toLowerCase().trim(),
-          v,
-        ]);
+        const lowerEntries: [string, unknown][] = Object.entries(row).map(
+          ([k, v]) => [String(k).toLowerCase().trim(), v]
+        );
         const getCol = (...keys: string[]) => {
           for (const key of keys) {
             const found = lowerEntries.find(([k]) => k.includes(key));
@@ -423,7 +429,9 @@ export default function HomePage() {
               ? "ingreso"
               : "ingreso";
 
-        const rawAmbito = String(getCol("ambito", "origen", "sector")).toLowerCase();
+        const rawAmbito = String(
+          getCol("ambito", "origen", "sector")
+        ).toLowerCase();
         const ambitoFinal: AmbitoTransaccion =
           rawAmbito.includes("casa") || rawAmbito.includes("hogar")
             ? "casa"
@@ -437,11 +445,24 @@ export default function HomePage() {
 
         const descTexto =
           String(
-            getCol("descripcion", "descripción", "observaciones", "detalle", "nota")
+            getCol(
+              "descripcion",
+              "descripción",
+              "observaciones",
+              "detalle",
+              "nota"
+            )
           ).trim() || `Importado desde ${file.name}`;
 
         const rawMedio = String(
-          getCol("medio", "pago", "canal", "efectivo", "tarjeta", "transferencia")
+          getCol(
+            "medio",
+            "pago",
+            "canal",
+            "efectivo",
+            "tarjeta",
+            "transferencia"
+          )
         ).toLowerCase();
 
         const medioFinal: MedioPago = rawMedio.includes("transf")
@@ -610,7 +631,8 @@ export default function HomePage() {
         t.medio_pago === "pedidosya_online"
     )
     .reduce(
-      (acc, t) => acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+      (acc, t) =>
+        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
       0
     );
 
