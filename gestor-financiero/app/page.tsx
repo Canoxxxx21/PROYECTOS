@@ -72,10 +72,11 @@ const PRODUCTOS_BASE = [
 ];
 
 function crearFilasIniciales(
-  cantidad = 14,
+  cantidad = 50,
   prefijo = "init"
 ): FilaPlanillaEditable[] {
-  return Array.from({ length: cantidad }, (_, idx) => ({
+  const totalFilas = Math.max(50, cantidad);
+  return Array.from({ length: totalFilas }, (_, idx) => ({
     idFila: `fila-${prefijo}-${idx}`,
     producto: PRODUCTOS_BASE[idx] || "",
     ventaEfectivo: "",
@@ -201,7 +202,7 @@ export default function HomePage() {
 
   // Grilla interactiva en la misma pantalla + animación al pasar a otra planilla
   const [filasPlanilla, setFilasPlanilla] = useState<FilaPlanillaEditable[]>(
-    () => crearFilasIniciales(14)
+    () => crearFilasIniciales(50, "init")
   );
   const [nombrePlanillaActiva, setNombrePlanillaActiva] =
     useState("Planilla Diaria");
@@ -381,7 +382,7 @@ export default function HomePage() {
     setAnimandoPlanilla(true);
     const sello = String(Date.now());
     setTimeout(() => {
-      setFilasPlanilla(crearFilasIniciales(14, sello));
+      setFilasPlanilla(crearFilasIniciales(50, sello));
       setNombrePlanillaActiva(`Planilla (${fecha || "Nueva"})`);
       setAnimandoPlanilla(false);
       document
@@ -735,10 +736,33 @@ export default function HomePage() {
       }
 
       if (filasCargadasEnGrilla.length > 0) {
+        const filasConMinimo50 = [...filasCargadasEnGrilla];
+        const idsFilaImportada = new Set(
+          filasConMinimo50.map((fila) => fila.idFila)
+        );
+        while (filasConMinimo50.length < 50) {
+          const idx = filasConMinimo50.length;
+          let idFila = `imp-extra-${file.name}-${idx}`;
+          while (idsFilaImportada.has(idFila)) {
+            idFila = `imp-extra-${idFila}`;
+          }
+          idsFilaImportada.add(idFila);
+          filasConMinimo50.push({
+            idFila,
+            producto: PRODUCTOS_BASE[idx] || "",
+            ventaEfectivo: "",
+            ventaTarjetaQr: "",
+            pyEfectivo: "",
+            pyOnline: "",
+            gastoEfectivo: "",
+            gastoMercadoPago: "",
+          });
+        }
+
         setPestanaActiva("planilla");
         setAnimandoPlanilla(true);
         setTimeout(() => {
-          setFilasPlanilla(filasCargadasEnGrilla.slice(0, 40));
+          setFilasPlanilla(filasConMinimo50);
           setNombrePlanillaActiva(file.name);
           setAnimandoPlanilla(false);
         }, 180);
@@ -1480,7 +1504,7 @@ export default function HomePage() {
           </div>
 
           {/* Grilla editable */}
-          <div className="overflow-x-auto max-h-[380px] overflow-y-auto border border-[#181512]/15 rounded-xl">
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto border border-[#181512]/15 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-[#f7f4ee] text-[#181512] border-b border-[#181512]/15">
                 <tr>
