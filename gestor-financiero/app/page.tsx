@@ -195,6 +195,9 @@ export default function HomePage() {
   const [guardandoPlanilla, setGuardandoPlanilla] = useState(false);
   const [importandoExcel, setImportandoExcel] = useState(false);
   const [mensajeEstado, setMensajeEstado] = useState("");
+  const [pestanaActiva, setPestanaActiva] = useState<"resumen" | "planilla">(
+    "planilla"
+  );
 
   // Grilla interactiva en la misma pantalla + animación al pasar a otra planilla
   const [filasPlanilla, setFilasPlanilla] = useState<FilaPlanillaEditable[]>(
@@ -351,6 +354,12 @@ export default function HomePage() {
     );
   };
 
+  const bloquearEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+    }
+  };
+
   const agregarFilaPlanilla = () => {
     setFilasPlanilla((prev) => [
       ...prev,
@@ -368,12 +377,16 @@ export default function HomePage() {
   };
 
   const correrSiguientePlanilla = () => {
+    setPestanaActiva("planilla");
     setAnimandoPlanilla(true);
     const sello = String(Date.now());
     setTimeout(() => {
       setFilasPlanilla(crearFilasIniciales(14, sello));
       setNombrePlanillaActiva(`Planilla (${fecha || "Nueva"})`);
       setAnimandoPlanilla(false);
+      document
+        .getElementById("seccion-planilla-carga")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 220);
   };
 
@@ -482,8 +495,7 @@ export default function HomePage() {
   };
 
   // Guardar lo anotado en la planilla en vivo y pasar a la siguiente planilla
-  const handleGuardarPlanillaEnVivo = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGuardarPlanillaEnVivo = async () => {
     const fechaDestino =
       fecha ||
       (() => {
@@ -723,6 +735,7 @@ export default function HomePage() {
       }
 
       if (filasCargadasEnGrilla.length > 0) {
+        setPestanaActiva("planilla");
         setAnimandoPlanilla(true);
         setTimeout(() => {
           setFilasPlanilla(filasCargadasEnGrilla.slice(0, 40));
@@ -1167,6 +1180,41 @@ export default function HomePage() {
           </div>
         )}
 
+        <div
+          role="tablist"
+          aria-label="Secciones del gestor financiero"
+          className="flex gap-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pestanaActiva === "planilla"}
+            onClick={() => setPestanaActiva("planilla")}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
+              pestanaActiva === "planilla"
+                ? "bg-[#fbbf24] text-[#181512]"
+                : "bg-white/85 border border-[#181512]/15 text-[#575047]"
+            }`}
+          >
+            Planilla
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pestanaActiva === "resumen"}
+            onClick={() => setPestanaActiva("resumen")}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
+              pestanaActiva === "resumen"
+                ? "bg-[#fbbf24] text-[#181512]"
+                : "bg-white/85 border border-[#181512]/15 text-[#575047]"
+            }`}
+          >
+            Resumen
+          </button>
+        </div>
+
+        {pestanaActiva === "resumen" && (
+          <>
         {/* 1. Totales generales */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 flex items-center justify-between">
@@ -1312,10 +1360,13 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+          </>
+        )}
 
         {/* 3. Planilla en vivo: Subir, Anotar y Correr a la siguiente */}
-        <form
-          onSubmit={handleGuardarPlanillaEnVivo}
+        {pestanaActiva === "planilla" && (
+        <div
+          id="seccion-planilla-carga"
           className={`bg-white/90 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4 transition-all duration-200 ${animandoPlanilla
             ? "opacity-30 translate-x-3"
             : "opacity-100 translate-x-0"
@@ -1343,7 +1394,6 @@ export default function HomePage() {
                   type="date"
                   value={fecha}
                   onChange={(e) => setFecha(e.target.value)}
-                  required
                   className="bg-white border border-[#181512]/20 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
                 />
               </div>
@@ -1367,8 +1417,9 @@ export default function HomePage() {
               </button>
 
               <button
-                type="submit"
+                type="button"
                 disabled={guardandoPlanilla}
+                onClick={handleGuardarPlanillaEnVivo}
                 className="bg-[#fbbf24] hover:bg-[#f59e0b] disabled:opacity-50 text-[#181512] font-bold px-4 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm"
               >
                 <Save className="w-3.5 h-3.5" />
@@ -1452,6 +1503,7 @@ export default function HomePage() {
                         type="number"
                         placeholder="0"
                         value={fila.ventaEfectivo}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1467,6 +1519,7 @@ export default function HomePage() {
                         type="number"
                         placeholder="0"
                         value={fila.ventaTarjetaQr}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1482,6 +1535,7 @@ export default function HomePage() {
                         type="number"
                         placeholder="0"
                         value={fila.pyEfectivo}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1497,6 +1551,7 @@ export default function HomePage() {
                         type="number"
                         placeholder="0"
                         value={fila.pyOnline}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1512,6 +1567,7 @@ export default function HomePage() {
                         type="text"
                         placeholder="Producto / concepto"
                         value={fila.producto}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1527,6 +1583,7 @@ export default function HomePage() {
                         type="number"
                         placeholder="0"
                         value={fila.gastoEfectivo}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1542,6 +1599,7 @@ export default function HomePage() {
                         type="number"
                         placeholder="0"
                         value={fila.gastoMercadoPago}
+                        onKeyDown={bloquearEnter}
                         onChange={(e) =>
                           actualizarCeldaPlanilla(
                             fila.idFila,
@@ -1557,8 +1615,11 @@ export default function HomePage() {
               </tbody>
             </table>
           </div>
-        </form>
+        </div>
+        )}
 
+        {pestanaActiva === "resumen" && (
+          <>
         {/* 4. Arqueo por medio de pago */}
         <section className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1807,6 +1868,8 @@ export default function HomePage() {
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
     </main>
   );
