@@ -9,9 +9,11 @@ import {
 } from "@/lib/supabase";
 import {
   ArrowDownCircle,
+  ArrowRight,
   ArrowUpCircle,
   Building2,
   CalendarSearch,
+  CheckCircle2,
   CreditCard,
   Download,
   FileSpreadsheet,
@@ -20,12 +22,67 @@ import {
   LogOut,
   Plus,
   RotateCcw,
+  Save,
   Trash2,
   Upload,
   Wallet,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
+
+interface FilaPlanillaEditable {
+  idFila: string;
+  producto: string;
+  ventaEfectivo: string;
+  ventaTarjetaQr: string;
+  pyEfectivo: string;
+  pyOnline: string;
+  gastoEfectivo: string;
+  gastoMercadoPago: string;
+}
+
+const PRODUCTOS_BASE = [
+  "Pollo",
+  "Carnes",
+  "Pan",
+  "Hamburguesas",
+  "Casero",
+  "Pescado",
+  "Descartable",
+  "Huevo",
+  "/empleado",
+  "Cerdo",
+  "Fiambre",
+  "Papas / McCain",
+  "Verdura/Feria",
+  "Sin tac",
+  "Cerveza",
+  "Gaseosas",
+  "Empanadas/Pizzetas",
+  "Cloro",
+  "Alquiler",
+  "Afip",
+  "Sal / Sales de campo",
+  "Luz/gas",
+  "Nafta",
+  "Mtto/Matias/celu",
+  "Contador",
+  "Pedidos YA",
+  "Mercaderia",
+];
+
+function crearFilasIniciales(cantidad = 14): FilaPlanillaEditable[] {
+  return Array.from({ length: cantidad }, (_, idx) => ({
+    idFila: `fila-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    producto: PRODUCTOS_BASE[idx] || "",
+    ventaEfectivo: "",
+    ventaTarjetaQr: "",
+    pyEfectivo: "",
+    pyOnline: "",
+    gastoEfectivo: "",
+    gastoMercadoPago: "",
+  }));
+}
 
 const MESES = [
   { valor: "01", nombre: "Enero" },
@@ -41,61 +98,6 @@ const MESES = [
   { valor: "11", nombre: "Noviembre" },
   { valor: "12", nombre: "Diciembre" },
 ];
-
-const CATEGORIAS_POR_RUBRO: Record<RubroTransaccion, string[]> = {
-  venta: [
-    "Milanesas y Empanadas",
-    "Ventas Mostrador",
-    "Tarjeta / QR",
-    "Pedidos Ya",
-    "Otro Ingreso",
-  ],
-  empleados: ["Sueldos / Empleados", "Adelantos", "Extras"],
-  mercaderia: [
-    "Pollo",
-    "Carnes",
-    "Cerdo",
-    "Pescado",
-    "Pan",
-    "Hamburguesas",
-    "Fiambre",
-    "Huevo",
-    "Papas / McCain",
-    "Verdura / Feria",
-    "Sin TACC",
-    "Cerveza",
-    "Gaseosas",
-    "Vinos",
-    "Empanadas / Pizzetas",
-    "Descartable",
-    "Cloro / Limpieza",
-    "Mercadería General",
-  ],
-  operativo_negocio: [
-    "Alquiler Local",
-    "Luz / Gas",
-    "Internet",
-    "AFIP / Contador",
-    "Mantenimiento / Celu",
-    "Nafta / Envío",
-    "Pedidos Ya Comisión",
-    "Expensas / Impuestos",
-  ],
-  esencial_casa: [
-    "Alquiler Casa",
-    "Luz",
-    "Gas",
-    "Internet",
-    "Comida / Supermercado",
-  ],
-  inesperado_casa: [
-    "Salidas",
-    "Ropa",
-    "Juntada con amigos",
-    "Imprevisto Casa",
-  ],
-  general: ["General"],
-};
 
 function normalizarNumero(valor: unknown): number {
   if (typeof valor === "number") return Number.isFinite(valor) ? valor : 0;
@@ -132,6 +134,52 @@ function normalizarFecha(valor: unknown, fallback: string): string {
   return fallback;
 }
 
+function deducirRubroEgreso(
+  categoriaTexto: string,
+  ambitoFinal: AmbitoTransaccion
+): RubroTransaccion {
+  const c = categoriaTexto.toLowerCase().trim();
+  if (ambitoFinal === "casa") {
+    return c.includes("salida") ||
+      c.includes("ropa") ||
+      c.includes("juntada") ||
+      c.includes("imprevisto")
+      ? "inesperado_casa"
+      : "esencial_casa";
+  }
+  if (
+    c.includes("emplead") ||
+    c.includes("sueldo") ||
+    c.includes("adelanto") ||
+    c.includes("extra")
+  ) {
+    return "empleados";
+  }
+  if (
+    c.includes("alquiler") ||
+    c.includes("luz") ||
+    c.includes("gas") ||
+    c.includes("internet") ||
+    c.includes("afip") ||
+    c.includes("contador") ||
+    c.includes("nafta") ||
+    c.includes("envío") ||
+    c.includes("envio") ||
+    c.includes("pedidos ya") ||
+    c.includes("expensa") ||
+    c.includes("impuesto") ||
+    c.includes("mantenimiento") ||
+    c.includes("celu") ||
+    c.includes("policia") ||
+    c.includes("bombero") ||
+    c.includes("propaganda") ||
+    c.includes("radio")
+  ) {
+    return "operativo_negocio";
+  }
+  return "mercaderia";
+}
+
 export default function HomePage() {
   const [verificandoSesion, setVerificandoSesion] = useState(true);
   const [autenticado, setAutenticado] = useState(false);
@@ -141,9 +189,17 @@ export default function HomePage() {
 
   const [transacciones, setTransacciones] = useState<Transaccion[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [guardando, setGuardando] = useState(false);
+  const [guardandoPlanilla, setGuardandoPlanilla] = useState(false);
   const [importandoExcel, setImportandoExcel] = useState(false);
-  const [mensajeImport, setMensajeImport] = useState("");
+  const [mensajeEstado, setMensajeEstado] = useState("");
+
+  // Grilla interactiva en la misma pantalla + animación al pasar a otra planilla
+  const [filasPlanilla, setFilasPlanilla] = useState<FilaPlanillaEditable[]>(
+    () => crearFilasIniciales(14)
+  );
+  const [nombrePlanillaActiva, setNombrePlanillaActiva] =
+    useState("Planilla Diaria");
+  const [animandoPlanilla, setAnimandoPlanilla] = useState(false);
 
   // Filtros principales
   const [filtroTipo, setFiltroTipo] = useState<"todos" | "ingreso" | "egreso">(
@@ -152,8 +208,11 @@ export default function HomePage() {
   const [filtroAmbito, setFiltroAmbito] = useState<"todos" | AmbitoTransaccion>(
     "todos"
   );
+  const [filtroMedioPago, setFiltroMedioPago] = useState<"todos" | MedioPago>(
+    "todos"
+  );
 
-  // Fondo a dejar en efectivo para calcular cuánto se retira / lleva
+  // Fondo a dejar en efectivo
   const [fondoEfectivoADejar, setFondoEfectivoADejar] = useState<string>("20000");
 
   // Consulta por Día / Mes / Año
@@ -161,14 +220,7 @@ export default function HomePage() {
   const [mesConsulta, setMesConsulta] = useState<string>("todos");
   const [diaConsulta, setDiaConsulta] = useState<string>("todos");
 
-  // Formulario de nuevo movimiento
-  const [ambito, setAmbito] = useState<AmbitoTransaccion>("negocio");
-  const [tipo, setTipo] = useState<"ingreso" | "egreso">("ingreso");
-  const [rubro, setRubro] = useState<RubroTransaccion>("venta");
-  const [medioPago, setMedioPago] = useState<MedioPago>("efectivo");
-  const [monto, setMonto] = useState("");
-  const [categoria, setCategoria] = useState("Milanesas y Empanadas");
-  const [descripcion, setDescripcion] = useState("");
+  // Fecha de la planilla / movimientos
   const [fecha, setFecha] = useState("");
   const [anioActual, setAnioActual] = useState("");
 
@@ -180,38 +232,6 @@ export default function HomePage() {
     setFecha(`${yyyy}-${mm}-${dd}`);
     setAnioActual(String(yyyy));
   }, []);
-
-  const cambiarAmbito = (nuevoAmbito: AmbitoTransaccion) => {
-    setAmbito(nuevoAmbito);
-    if (nuevoAmbito === "negocio") {
-      setTipo("ingreso");
-      setRubro("venta");
-      setCategoria("Milanesas y Empanadas");
-    } else {
-      setTipo("egreso");
-      setRubro("esencial_casa");
-      setCategoria("Comida / Supermercado");
-    }
-  };
-
-  const cambiarRubro = (nuevoRubro: RubroTransaccion) => {
-    setRubro(nuevoRubro);
-    if (nuevoRubro === "venta") {
-      setTipo("ingreso");
-      setAmbito("negocio");
-    } else if (
-      nuevoRubro === "esencial_casa" ||
-      nuevoRubro === "inesperado_casa"
-    ) {
-      setTipo("egreso");
-      setAmbito("casa");
-    } else {
-      setTipo("egreso");
-      setAmbito("negocio");
-    }
-    const sugeridas = CATEGORIAS_POR_RUBRO[nuevoRubro] || ["General"];
-    setCategoria(sugeridas[0]);
-  };
 
   const cargarTransacciones = async () => {
     setCargando(true);
@@ -308,53 +328,6 @@ export default function HomePage() {
     setTransacciones([]);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const montoNum = parseFloat(monto);
-    if (isNaN(montoNum) || montoNum <= 0) {
-      alert("Ingresá un monto válido mayor a 0.");
-      return;
-    }
-
-    const fechaAEnviar =
-      fecha ||
-      (() => {
-        const hoy = new Date();
-        const yyyy = hoy.getFullYear();
-        const mm = String(hoy.getMonth() + 1).padStart(2, "0");
-        const dd = String(hoy.getDate()).padStart(2, "0");
-        return `${yyyy}-${mm}-${dd}`;
-      })();
-
-    setGuardando(true);
-    const { error } = await supabase.from("transacciones").insert([
-      {
-        ambito,
-        tipo,
-        rubro,
-        medio_pago: medioPago,
-        monto: montoNum,
-        categoria: categoria.trim() || "General",
-        descripcion: descripcion.trim() || null,
-        fecha: fechaAEnviar,
-      },
-    ]);
-
-    setGuardando(false);
-
-    if (error) {
-      console.error("Error guardando:", error.message || JSON.stringify(error));
-      alert(
-        `No se pudo guardar: ${error.message || "Revisá la tabla en Supabase"}`
-      );
-      return;
-    }
-
-    setMonto("");
-    setDescripcion("");
-    cargarTransacciones();
-  };
-
   const handleEliminar = async (id: number) => {
     const { error } = await supabase.from("transacciones").delete().eq("id", id);
     if (error) {
@@ -365,7 +338,195 @@ export default function HomePage() {
     setTransacciones((prev) => prev.filter((item) => item.id !== id));
   };
 
-  // Importar planilla Excel (.xlsx / .csv)
+  const actualizarCeldaPlanilla = (
+    idFila: string,
+    campo: keyof Omit<FilaPlanillaEditable, "idFila">,
+    valor: string
+  ) => {
+    setFilasPlanilla((prev) =>
+      prev.map((f) => (f.idFila === idFila ? { ...f, [campo]: valor } : f))
+    );
+  };
+
+  const agregarFilaPlanilla = () => {
+    setFilasPlanilla((prev) => [
+      ...prev,
+      {
+        idFila: `fila-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        producto: "",
+        ventaEfectivo: "",
+        ventaTarjetaQr: "",
+        pyEfectivo: "",
+        pyOnline: "",
+        gastoEfectivo: "",
+        gastoMercadoPago: "",
+      },
+    ]);
+  };
+
+  const correrSiguientePlanilla = () => {
+    setAnimandoPlanilla(true);
+    setTimeout(() => {
+      setFilasPlanilla(crearFilasIniciales(14));
+      setNombrePlanillaActiva(`Planilla (${fecha || "Nueva"})`);
+      setAnimandoPlanilla(false);
+    }, 220);
+  };
+
+  const construirRegistrosDesdeFilas = (
+    filas: FilaPlanillaEditable[],
+    fechaDestino: string,
+    etiquetaOrigen: string
+  ): Omit<Transaccion, "id" | "creado_en">[] => {
+    const registros: Omit<Transaccion, "id" | "creado_en">[] = [];
+    const diaStr = fechaDestino.split("-")[2] || "01";
+
+    for (const fila of filas) {
+      const prod = fila.producto.trim();
+      const prodLower = prod.toLowerCase();
+      const esTransf = prodLower.includes("transf");
+
+      const vEf = normalizarNumero(fila.ventaEfectivo);
+      if (vEf > 0) {
+        registros.push({
+          ambito: "negocio",
+          tipo: "ingreso",
+          rubro: "venta",
+          medio_pago: "efectivo",
+          monto: vEf,
+          categoria: "Ventas Mostrador",
+          descripcion: `${etiquetaOrigen} · Día ${diaStr} · Efectivo`,
+          fecha: fechaDestino,
+        });
+      }
+
+      const vTarj = normalizarNumero(fila.ventaTarjetaQr);
+      if (vTarj > 0) {
+        registros.push({
+          ambito: "negocio",
+          tipo: "ingreso",
+          rubro: "venta",
+          medio_pago: esTransf ? "transferencia" : "debito",
+          monto: vTarj,
+          categoria: esTransf ? "Transferencia" : "Tarjeta / QR",
+          descripcion: `${etiquetaOrigen} · Día ${diaStr} · ${esTransf ? "Transferencia" : "Débito / Tarjeta QR"
+            }`,
+          fecha: fechaDestino,
+        });
+      }
+
+      const pyEf = normalizarNumero(fila.pyEfectivo);
+      if (pyEf > 0) {
+        registros.push({
+          ambito: "negocio",
+          tipo: "ingreso",
+          rubro: "venta",
+          medio_pago: "efectivo",
+          monto: pyEf,
+          categoria: "Pedidos Ya",
+          descripcion: `${etiquetaOrigen} · Día ${diaStr} · Pedidos Ya Efectivo`,
+          fecha: fechaDestino,
+        });
+      }
+
+      const pyOn = normalizarNumero(fila.pyOnline);
+      if (pyOn > 0) {
+        registros.push({
+          ambito: "negocio",
+          tipo: "ingreso",
+          rubro: "venta",
+          medio_pago: "pedidosya_online",
+          monto: pyOn,
+          categoria: "Pedidos Ya",
+          descripcion: `${etiquetaOrigen} · Día ${diaStr} · Pedidos Ya Online`,
+          fecha: fechaDestino,
+        });
+      }
+
+      const gEf = normalizarNumero(fila.gastoEfectivo);
+      if (gEf > 0) {
+        const cat = prod || "Gasto Efectivo";
+        registros.push({
+          ambito: "negocio",
+          tipo: "egreso",
+          rubro: deducirRubroEgreso(cat, "negocio"),
+          medio_pago: "efectivo",
+          monto: gEf,
+          categoria: cat,
+          descripcion: `${etiquetaOrigen} · ${cat} (Efectivo)`,
+          fecha: fechaDestino,
+        });
+      }
+
+      const gMp = normalizarNumero(fila.gastoMercadoPago);
+      if (gMp > 0) {
+        const cat = prod || "Transferencia";
+        registros.push({
+          ambito: "negocio",
+          tipo: "egreso",
+          rubro: deducirRubroEgreso(cat, "negocio"),
+          medio_pago: "transferencia",
+          monto: gMp,
+          categoria: cat,
+          descripcion: `${etiquetaOrigen} · ${cat} (Transferencia / MP)`,
+          fecha: fechaDestino,
+        });
+      }
+    }
+
+    return registros;
+  };
+
+  // Guardar lo anotado en la planilla en vivo y pasar a la siguiente planilla
+  const handleGuardarPlanillaEnVivo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fechaDestino =
+      fecha ||
+      (() => {
+        const hoy = new Date();
+        const yyyy = hoy.getFullYear();
+        const mm = String(hoy.getMonth() + 1).padStart(2, "0");
+        const dd = String(hoy.getDate()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd}`;
+      })();
+
+    const registros = construirRegistrosDesdeFilas(
+      filasPlanilla,
+      fechaDestino,
+      nombrePlanillaActiva
+    );
+
+    if (registros.length === 0) {
+      setMensajeEstado(
+        "Anotá al menos un monto mayor a 0 en la planilla antes de guardar."
+      );
+      return;
+    }
+
+    setGuardandoPlanilla(true);
+    setMensajeEstado("");
+
+    const tamanoLote = 50;
+    for (let i = 0; i < registros.length; i += tamanoLote) {
+      const lote = registros.slice(i, i + tamanoLote);
+      const { error } = await supabase.from("transacciones").insert(lote);
+      if (error) {
+        console.error("Error guardando planilla:", error.message || error);
+        setMensajeEstado(`Error al guardar en Supabase: ${error.message}`);
+        setGuardandoPlanilla(false);
+        return;
+      }
+    }
+
+    setGuardandoPlanilla(false);
+    setMensajeEstado(
+      `Se guardaron ${registros.length} movimientos de "${nombrePlanillaActiva}" (${fechaDestino}). Listo para la siguiente planilla.`
+    );
+    await cargarTransacciones();
+    correrSiguientePlanilla();
+  };
+
+  // Importar planilla Excel (.xlsx / .csv), cargarla en la grilla en vivo y guardarla
   const handleImportarExcel = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -373,180 +534,232 @@ export default function HomePage() {
     if (!file) return;
 
     setImportandoExcel(true);
-    setMensajeImport("");
+    setMensajeEstado("");
 
     try {
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: "array" });
-      const firstSheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[firstSheetName];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-        defval: "",
-      });
+      const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
 
       const fechaFallback = fecha || new Date().toISOString().slice(0, 10);
+      const [anioDefecto, mesDefecto] = fechaFallback.split("-");
+
+      const nombreLower = file.name.toLowerCase();
+      const matchAnio = nombreLower.match(/\b(20\d{2})\b/);
+      const anioArchivo = matchAnio ? matchAnio[1] : anioDefecto || "2026";
+
+      const mapaMesesNombre: Record<string, string> = {
+        enero: "01",
+        febrero: "02",
+        marzo: "03",
+        abril: "04",
+        mayo: "05",
+        junio: "06",
+        julio: "07",
+        agosto: "08",
+        septiembre: "09",
+        setiembre: "09",
+        octubre: "10",
+        noviembre: "11",
+        diciembre: "12",
+      };
+
+      let mesArchivo = mesDefecto || "12";
+      for (const [nombreMes, numMes] of Object.entries(mapaMesesNombre)) {
+        if (nombreLower.includes(nombreMes)) {
+          mesArchivo = numMes;
+          break;
+        }
+      }
 
       const registrosAInsertar: Omit<Transaccion, "id" | "creado_en">[] = [];
+      const filasCargadasEnGrilla: FilaPlanillaEditable[] = [];
 
-      for (const row of rows) {
-        const lowerEntries: [string, unknown][] = Object.entries(row).map(
-          ([k, v]) => [String(k).toLowerCase().trim(), v]
-        );
-        const getCol = (...keys: string[]) => {
-          for (const key of keys) {
-            const found = lowerEntries.find(([k]) => k.includes(key));
-            if (found && String(found[1]).trim() !== "") return found[1];
-          }
-          return "";
-        };
-
-        const rawMonto = getCol(
-          "monto",
-          "importe",
-          "total",
-          "venta",
-          "ventas",
-          "ingreso",
-          "gasto",
-          "egreso"
-        );
-        const montoNum = normalizarNumero(rawMonto);
-        if (montoNum <= 0) continue;
-
-        const rawTipo = String(getCol("tipo", "movimiento")).toLowerCase();
-        const esVentaCol =
-          String(getCol("venta", "ventas", "ingreso")).trim() !== "" &&
-          String(getCol("gasto", "egreso")).trim() === "";
-
-        const tipoFinal: "ingreso" | "egreso" =
-          rawTipo.includes("egreso") ||
-            rawTipo.includes("gasto") ||
-            rawTipo.includes("salida")
-            ? "egreso"
-            : rawTipo.includes("ingreso") ||
-              rawTipo.includes("venta") ||
-              esVentaCol
-              ? "ingreso"
-              : "ingreso";
-
-        const rawAmbito = String(
-          getCol("ambito", "origen", "sector")
-        ).toLowerCase();
-        const ambitoFinal: AmbitoTransaccion =
-          rawAmbito.includes("casa") || rawAmbito.includes("hogar")
-            ? "casa"
-            : "negocio";
-
-        const categoriaTexto =
-          String(
-            getCol("categoria", "categoría", "producto", "rubro", "concepto")
-          ).trim() ||
-          (tipoFinal === "ingreso" ? "Venta Excel" : "Gasto Excel");
-
-        const descTexto =
-          String(
-            getCol(
-              "descripcion",
-              "descripción",
-              "observaciones",
-              "detalle",
-              "nota"
-            )
-          ).trim() || `Importado desde ${file.name}`;
-
-        const rawMedio = String(
-          getCol(
-            "medio",
-            "pago",
-            "canal",
-            "efectivo",
-            "tarjeta",
-            "transferencia"
-          )
-        ).toLowerCase();
-
-        const medioFinal: MedioPago = rawMedio.includes("transf")
-          ? "transferencia"
-          : rawMedio.includes("credito") || rawMedio.includes("crédito")
-            ? "credito"
-            : rawMedio.includes("debito") ||
-              rawMedio.includes("débito") ||
-              rawMedio.includes("qr") ||
-              rawMedio.includes("tarjeta")
-              ? "debito"
-              : rawMedio.includes("pedidos") || rawMedio.includes("online")
-                ? "pedidosya_online"
-                : "efectivo";
-
-        const rubroFinal: RubroTransaccion =
-          tipoFinal === "ingreso"
-            ? "venta"
-            : ambitoFinal === "casa"
-              ? categoriaTexto.toLowerCase().includes("salida") ||
-                categoriaTexto.toLowerCase().includes("ropa") ||
-                categoriaTexto.toLowerCase().includes("juntada")
-                ? "inesperado_casa"
-                : "esencial_casa"
-              : categoriaTexto.toLowerCase().includes("emplead") ||
-                categoriaTexto.toLowerCase().includes("sueldo")
-                ? "empleados"
-                : categoriaTexto.toLowerCase().includes("alquiler") ||
-                  categoriaTexto.toLowerCase().includes("luz") ||
-                  categoriaTexto.toLowerCase().includes("gas") ||
-                  categoriaTexto.toLowerCase().includes("internet") ||
-                  categoriaTexto.toLowerCase().includes("afip") ||
-                  categoriaTexto.toLowerCase().includes("contador")
-                  ? "operativo_negocio"
-                  : "mercaderia";
-
-        const fechaFinal = normalizarFecha(
-          getCol("fecha", "dia", "día"),
-          fechaFallback
-        );
-
-        registrosAInsertar.push({
-          ambito: ambitoFinal,
-          tipo: tipoFinal,
-          rubro: rubroFinal,
-          medio_pago: medioFinal,
-          monto: montoNum,
-          categoria: categoriaTexto,
-          descripcion: descTexto,
-          fecha: fechaFinal,
+      for (const nombreHoja of workbook.SheetNames) {
+        const ws = workbook.Sheets[nombreHoja];
+        const matriz = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+          header: 1,
+          defval: "",
         });
+
+        if (!matriz || matriz.length === 0) continue;
+
+        const matchDiaHoja = nombreHoja.trim().match(/^(\d{1,2})$/);
+        const diaStr = matchDiaHoja
+          ? String(Number(matchDiaHoja[1])).padStart(2, "0")
+          : fechaFallback.split("-")[2] || "01";
+        const fechaHoja = `${anioArchivo}-${mesArchivo}-${diaStr}`;
+
+        for (let i = 2; i < matriz.length; i++) {
+          const fila = matriz[i] || [];
+          const colA = String(fila[0] ?? "").trim().toLowerCase();
+          const colProd = String(fila[5] ?? "").trim();
+          const colProdLower = colProd.toLowerCase();
+
+          if (
+            colProdLower === "total" ||
+            colA === "total" ||
+            colA === "ventas" ||
+            String(fila[1] ?? "").trim().toLowerCase() === "ventas"
+          ) {
+            break;
+          }
+
+          const vEf = normalizarNumero(fila[1]);
+          const vTarj = normalizarNumero(fila[2]);
+          const pyEf = normalizarNumero(fila[3]);
+          const pyOn = normalizarNumero(fila[4]);
+          const gEf = normalizarNumero(fila[6]);
+          const gMp = normalizarNumero(fila[7]);
+
+          if (
+            colProd ||
+            vEf > 0 ||
+            vTarj > 0 ||
+            pyEf > 0 ||
+            pyOn > 0 ||
+            gEf > 0 ||
+            gMp > 0
+          ) {
+            filasCargadasEnGrilla.push({
+              idFila: `imp-${nombreHoja}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+              producto: colProd,
+              ventaEfectivo: vEf > 0 ? String(vEf) : "",
+              ventaTarjetaQr: vTarj > 0 ? String(vTarj) : "",
+              pyEfectivo: pyEf > 0 ? String(pyEf) : "",
+              pyOnline: pyOn > 0 ? String(pyOn) : "",
+              gastoEfectivo: gEf > 0 ? String(gEf) : "",
+              gastoMercadoPago: gMp > 0 ? String(gMp) : "",
+            });
+          }
+
+          const esTransf =
+            colA.includes("transf") || colProdLower.includes("transf");
+
+          if (vEf > 0) {
+            registrosAInsertar.push({
+              ambito: "negocio",
+              tipo: "ingreso",
+              rubro: "venta",
+              medio_pago: "efectivo",
+              monto: vEf,
+              categoria: "Ventas Mostrador",
+              descripcion: `Día ${diaStr} · Efectivo`,
+              fecha: fechaHoja,
+            });
+          }
+
+          if (vTarj > 0) {
+            registrosAInsertar.push({
+              ambito: "negocio",
+              tipo: "ingreso",
+              rubro: "venta",
+              medio_pago: esTransf ? "transferencia" : "debito",
+              monto: vTarj,
+              categoria: esTransf ? "Transferencia" : "Tarjeta / QR",
+              descripcion: `Día ${diaStr} · ${esTransf ? "Transferencia" : "Débito / Tarjeta QR"
+                }`,
+              fecha: fechaHoja,
+            });
+          }
+
+          if (pyEf > 0) {
+            registrosAInsertar.push({
+              ambito: "negocio",
+              tipo: "ingreso",
+              rubro: "venta",
+              medio_pago: "efectivo",
+              monto: pyEf,
+              categoria: "Pedidos Ya",
+              descripcion: `Día ${diaStr} · Pedidos Ya Efectivo`,
+              fecha: fechaHoja,
+            });
+          }
+
+          if (pyOn > 0) {
+            registrosAInsertar.push({
+              ambito: "negocio",
+              tipo: "ingreso",
+              rubro: "venta",
+              medio_pago: "pedidosya_online",
+              monto: pyOn,
+              categoria: "Pedidos Ya",
+              descripcion: `Día ${diaStr} · Pedidos Ya Online`,
+              fecha: fechaHoja,
+            });
+          }
+
+          if (gEf > 0) {
+            const cat = colProd || "Gasto Efectivo";
+            registrosAInsertar.push({
+              ambito: "negocio",
+              tipo: "egreso",
+              rubro: deducirRubroEgreso(cat, "negocio"),
+              medio_pago: "efectivo",
+              monto: gEf,
+              categoria: cat,
+              descripcion: `Día ${diaStr} · ${cat} (Efectivo)`,
+              fecha: fechaHoja,
+            });
+          }
+
+          if (gMp > 0) {
+            const cat = colProd || "Transferencia";
+            registrosAInsertar.push({
+              ambito: "negocio",
+              tipo: "egreso",
+              rubro: deducirRubroEgreso(cat, "negocio"),
+              medio_pago: "transferencia",
+              monto: gMp,
+              categoria: cat,
+              descripcion: `Día ${diaStr} · ${cat} (Transferencia / MP)`,
+              fecha: fechaHoja,
+            });
+          }
+        }
+      }
+
+      if (filasCargadasEnGrilla.length > 0) {
+        setAnimandoPlanilla(true);
+        setTimeout(() => {
+          setFilasPlanilla(filasCargadasEnGrilla.slice(0, 40));
+          setNombrePlanillaActiva(file.name);
+          setAnimandoPlanilla(false);
+        }, 180);
       }
 
       if (registrosAInsertar.length === 0) {
-        setMensajeImport(
-          "No se encontraron filas con montos válidos en la planilla."
+        setMensajeEstado(
+          `Planilla "${file.name}" cargada en la grilla para anotar (sin montos numéricos previos).`
         );
         setImportandoExcel(false);
         return;
       }
 
-      const { error } = await supabase
-        .from("transacciones")
-        .insert(registrosAInsertar);
-
-      if (error) {
-        console.error("Error importando Excel:", error.message || error);
-        setMensajeImport(`Error al guardar en Supabase: ${error.message}`);
-      } else {
-        setMensajeImport(
-          `Se importaron ${registrosAInsertar.length} movimientos desde "${file.name}".`
-        );
-        await cargarTransacciones();
+      const tamanoLote = 50;
+      for (let i = 0; i < registrosAInsertar.length; i += tamanoLote) {
+        const lote = registrosAInsertar.slice(i, i + tamanoLote);
+        const { error } = await supabase.from("transacciones").insert(lote);
+        if (error) {
+          console.error("Error importando Excel:", error.message || error);
+          setMensajeEstado(`Error al guardar en Supabase: ${error.message}`);
+          setImportandoExcel(false);
+          return;
+        }
       }
+
+      setMensajeEstado(
+        `Se importaron ${registrosAInsertar.length} movimientos desde "${file.name}" y podés seguir anotando en la planilla.`
+      );
+      await cargarTransacciones();
     } catch (err) {
       console.error(err);
-      setMensajeImport("No se pudo leer el archivo Excel/CSV.");
+      setMensajeEstado("No se pudo leer el archivo Excel/CSV.");
     } finally {
       setImportandoExcel(false);
       e.target.value = "";
     }
   };
 
-  // Exportar movimientos a Excel (.xlsx)
   const handleExportarExcel = () => {
     const filasMovimientos = transacciones.map((t) => ({
       Fecha: t.fecha,
@@ -560,34 +773,18 @@ export default function HomePage() {
     }));
 
     const resumenCanales = [
-      {
-        Concepto: "Efectivo Neto en Mano",
-        Monto: efectivoNeto,
-      },
-      {
-        Concepto: "Fondo Efectivo a Dejar",
-        Monto: fondoNumerico,
-      },
+      { Concepto: "Total de Caja (=B49+D49-G43)", Monto: totalCajaPlanilla },
+      { Concepto: "Fondo Efectivo a Dejar", Monto: fondoNumerico },
       {
         Concepto: "Efectivo Disponible para Retirar / Llevar",
         Monto: efectivoParaLlevar,
       },
+      { Concepto: "Tarjeta / QR Neto", Monto: tarjetaQrNeto },
       {
-        Concepto: "Transferencia / Débito Neto",
-        Monto: bancoYDebitoNeto,
+        Concepto: "Transferencia / Mercado Pago Neto",
+        Monto: transferenciaNeto,
       },
-      {
-        Concepto: "Gasto Tarjeta de Crédito (Resumen a Reservar)",
-        Monto: gastoTarjetaCredito,
-      },
-      {
-        Concepto: "Total Gastos Negocio",
-        Monto: totalGastosNegocio,
-      },
-      {
-        Concepto: "Total Gastos Casa (Esenciales + Inesperados)",
-        Monto: totalGastosCasa,
-      },
+      { Concepto: "Pedidos Ya Online Neto", Monto: pedidosYaOnlineNeto },
     ];
 
     const wb = XLSX.utils.book_new();
@@ -600,7 +797,34 @@ export default function HomePage() {
     XLSX.writeFile(wb, `gestor_apanando_${fecha || "export"}.xlsx`);
   };
 
-  // Métricas generales y por medio de pago
+  // Totales de la planilla en vivo
+  const vivoVentaEf = filasPlanilla.reduce(
+    (acc, f) => acc + normalizarNumero(f.ventaEfectivo),
+    0
+  );
+  const vivoVentaTarj = filasPlanilla.reduce(
+    (acc, f) => acc + normalizarNumero(f.ventaTarjetaQr),
+    0
+  );
+  const vivoPyEf = filasPlanilla.reduce(
+    (acc, f) => acc + normalizarNumero(f.pyEfectivo),
+    0
+  );
+  const vivoPyOn = filasPlanilla.reduce(
+    (acc, f) => acc + normalizarNumero(f.pyOnline),
+    0
+  );
+  const vivoGastoEf = filasPlanilla.reduce(
+    (acc, f) => acc + normalizarNumero(f.gastoEfectivo),
+    0
+  );
+  const vivoGastoMp = filasPlanilla.reduce(
+    (acc, f) => acc + normalizarNumero(f.gastoMercadoPago),
+    0
+  );
+  const vivoTotalCaja = vivoVentaEf + vivoPyEf - vivoGastoEf;
+
+  // Métricas generales
   const totalIngresos = transacciones
     .filter((t) => t.tipo === "ingreso")
     .reduce((acc, t) => acc + Number(t.monto), 0);
@@ -611,36 +835,65 @@ export default function HomePage() {
 
   const balanceNeto = totalIngresos - totalEgresos;
 
-  const efectivoIngresos = transacciones
-    .filter((t) => t.tipo === "ingreso" && t.medio_pago === "efectivo")
-    .reduce((acc, t) => acc + Number(t.monto), 0);
-
-  const efectivoEgresos = transacciones
-    .filter((t) => t.tipo === "egreso" && t.medio_pago === "efectivo")
-    .reduce((acc, t) => acc + Number(t.monto), 0);
-
-  const efectivoNeto = efectivoIngresos - efectivoEgresos;
-  const fondoNumerico = Math.max(0, parseFloat(fondoEfectivoADejar) || 0);
-  const efectivoParaLlevar = efectivoNeto - fondoNumerico;
-
-  const bancoYDebitoNeto = transacciones
+  const ventasEfectivoNegocio = transacciones
     .filter(
       (t) =>
-        t.medio_pago === "transferencia" ||
-        t.medio_pago === "debito" ||
-        t.medio_pago === "pedidosya_online"
+        t.ambito === "negocio" &&
+        t.tipo === "ingreso" &&
+        t.medio_pago === "efectivo" &&
+        t.categoria !== "Pedidos Ya"
     )
+    .reduce((acc, t) => acc + Number(t.monto), 0);
+
+  const pedidosYaEfectivoNegocio = transacciones
+    .filter(
+      (t) =>
+        t.ambito === "negocio" &&
+        t.tipo === "ingreso" &&
+        t.medio_pago === "efectivo" &&
+        t.categoria === "Pedidos Ya"
+    )
+    .reduce((acc, t) => acc + Number(t.monto), 0);
+
+  const gastosEfectivoNegocio = transacciones
+    .filter(
+      (t) =>
+        t.ambito === "negocio" &&
+        t.tipo === "egreso" &&
+        t.medio_pago === "efectivo"
+    )
+    .reduce((acc, t) => acc + Number(t.monto), 0);
+
+  const totalCajaPlanilla =
+    ventasEfectivoNegocio + pedidosYaEfectivoNegocio - gastosEfectivoNegocio;
+
+  const fondoNumerico = Math.max(0, parseFloat(fondoEfectivoADejar) || 0);
+  const efectivoParaLlevar = totalCajaPlanilla - fondoNumerico;
+
+  const tarjetaQrNeto = transacciones
+    .filter((t) => t.medio_pago === "debito")
     .reduce(
       (acc, t) =>
         acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
       0
     );
 
-  const gastoTarjetaCredito = transacciones
-    .filter((t) => t.medio_pago === "credito" && t.tipo === "egreso")
-    .reduce((acc, t) => acc + Number(t.monto), 0);
+  const transferenciaNeto = transacciones
+    .filter((t) => t.medio_pago === "transferencia")
+    .reduce(
+      (acc, t) =>
+        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+      0
+    );
 
-  // Negocio vs Casa
+  const pedidosYaOnlineNeto = transacciones
+    .filter((t) => t.medio_pago === "pedidosya_online")
+    .reduce(
+      (acc, t) =>
+        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+      0
+    );
+
   const totalGastosNegocio = transacciones
     .filter((t) => t.ambito === "negocio" && t.tipo === "egreso")
     .reduce((acc, t) => acc + Number(t.monto), 0);
@@ -669,12 +922,6 @@ export default function HomePage() {
     .filter((t) => t.tipo === "egreso" && t.rubro === "inesperado_casa")
     .reduce((acc, t) => acc + Number(t.monto), 0);
 
-  const transaccionesFiltradas = transacciones.filter((t) => {
-    if (filtroTipo !== "todos" && t.tipo !== filtroTipo) return false;
-    if (filtroAmbito !== "todos" && t.ambito !== filtroAmbito) return false;
-    return true;
-  });
-
   const aniosDisponibles = Array.from(
     new Set([
       ...(anioActual ? [anioActual] : []),
@@ -700,6 +947,14 @@ export default function HomePage() {
     return true;
   });
 
+  const transaccionesFiltradas = movimientosPorFecha.filter((t) => {
+    if (filtroTipo !== "todos" && t.tipo !== filtroTipo) return false;
+    if (filtroAmbito !== "todos" && t.ambito !== filtroAmbito) return false;
+    if (filtroMedioPago !== "todos" && t.medio_pago !== filtroMedioPago)
+      return false;
+    return true;
+  });
+
   const ingresosConsulta = movimientosPorFecha
     .filter((t) => t.tipo === "ingreso")
     .reduce((acc, t) => acc + Number(t.monto), 0);
@@ -709,6 +964,24 @@ export default function HomePage() {
     .reduce((acc, t) => acc + Number(t.monto), 0);
 
   const balanceConsulta = ingresosConsulta - egresosConsulta;
+
+  const cajaConsulta =
+    movimientosPorFecha
+      .filter(
+        (t) =>
+          t.ambito === "negocio" &&
+          t.tipo === "ingreso" &&
+          t.medio_pago === "efectivo"
+      )
+      .reduce((acc, t) => acc + Number(t.monto), 0) -
+    movimientosPorFecha
+      .filter(
+        (t) =>
+          t.ambito === "negocio" &&
+          t.tipo === "egreso" &&
+          t.medio_pago === "efectivo"
+      )
+      .reduce((acc, t) => acc + Number(t.monto), 0);
 
   const limpiarFiltroFecha = () => {
     setAnioConsulta("todos");
@@ -722,6 +995,23 @@ export default function HomePage() {
       currency: "ARS",
       maximumFractionDigits: 0,
     }).format(valor);
+
+  const etiquetaMedioPago = (medio: MedioPago) => {
+    switch (medio) {
+      case "efectivo":
+        return "Efectivo";
+      case "debito":
+        return "Tarjeta / QR";
+      case "transferencia":
+        return "Transferencia / MP";
+      case "pedidosya_online":
+        return "Pedidos Ya Online";
+      case "credito":
+        return "Tarjeta de Crédito";
+      default:
+        return medio;
+    }
+  };
 
   if (verificandoSesion) {
     return (
@@ -811,8 +1101,8 @@ export default function HomePage() {
         className="pointer-events-none fixed inset-0 bg-[#f7f4ee]/60"
       />
 
-      <div className="relative z-10 max-w-6xl mx-auto space-y-8">
-        {/* Encabezado + Acciones Excel */}
+      <div className="relative z-10 max-w-6xl mx-auto space-y-6">
+        {/* Encabezado + Acciones */}
         <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-4 sm:px-6">
           <div className="flex items-center gap-4">
             <img
@@ -828,7 +1118,7 @@ export default function HomePage() {
                 Gestor Financiero · Apanando
               </h1>
               <p className="text-[#575047] text-sm mt-1">
-                Control de ventas, empleados, mercadería, gastos de casa, medios de pago y Excel
+                Todo en una misma vista: subí tu planilla, anotá directo y corré a la siguiente
               </p>
             </div>
           </div>
@@ -836,7 +1126,7 @@ export default function HomePage() {
           <div className="flex flex-wrap items-center gap-2">
             <label className="bg-[#f7f4ee] hover:bg-[#ebe5d8] text-[#181512] border border-[#181512]/15 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
               <Upload className="w-4 h-4 text-emerald-700" />
-              {importandoExcel ? "Importando..." : "Importar Excel"}
+              {importandoExcel ? "Importando..." : "Subir Planilla Excel"}
               <input
                 type="file"
                 accept=".xlsx,.xls,.csv"
@@ -866,14 +1156,14 @@ export default function HomePage() {
           </div>
         </header>
 
-        {mensajeImport && (
-          <div className="bg-white/90 border border-[#f59e0b]/50 rounded-2xl px-4 py-3 text-xs font-semibold text-[#181512] flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-amber-700 shrink-0" />
-            <span>{mensajeImport}</span>
+        {mensajeEstado && (
+          <div className="bg-white/95 border border-[#f59e0b]/60 rounded-2xl px-4 py-3 text-xs font-semibold text-[#181512] flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{mensajeEstado}</span>
           </div>
         )}
 
-        {/* Resumen principal */}
+        {/* 1. Totales generales */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 flex items-center justify-between">
             <div>
@@ -909,451 +1199,20 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Cálculo por medio de pago: cuánto se deja / efectivo / transferencia / tarjeta */}
-        <section className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        {/* 2. Barra de Día / Mes / Año debajo de los totales */}
+        <section className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="flex items-center gap-2">
-              <CreditCard className="w-5 h-5 text-amber-700" />
+              <CalendarSearch className="w-5 h-5 text-amber-700" />
               <h2 className="font-apanando text-3xl font-bold text-[#181512]">
-                Arqueo por medio de pago y cuánto se deja
+                Filtro por día, mes y año
               </h2>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-[#575047]">
-                Efectivo a dejar en caja:
-              </label>
-              <input
-                type="number"
-                value={fondoEfectivoADejar}
-                onChange={(e) => setFondoEfectivoADejar(e.target.value)}
-                className="w-32 bg-white border border-[#181512]/20 rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
-              <p className="text-xs text-[#575047]">Efectivo neto en mano</p>
-              <p className="text-lg font-bold text-emerald-800 mt-1">
-                {formatoMoneda(efectivoNeto)}
-              </p>
-            </div>
-
-            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
-              <p className="text-xs text-[#575047]">
-                Te llevás / retirá (descontando {formatoMoneda(fondoNumerico)})
-              </p>
-              <p
-                className={`text-lg font-bold mt-1 ${efectivoParaLlevar >= 0 ? "text-amber-800" : "text-rose-700"
-                  }`}
-              >
-                {formatoMoneda(efectivoParaLlevar)}
-              </p>
-            </div>
-
-            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
-              <p className="text-xs text-[#575047]">
-                Transferencia / Débito / Online
-              </p>
-              <p className="text-lg font-bold text-[#181512] mt-1">
-                {formatoMoneda(bancoYDebitoNeto)}
-              </p>
-            </div>
-
-            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
-              <p className="text-xs text-[#575047]">
-                Gastos con Tarjeta de Crédito
-              </p>
-              <p className="text-lg font-bold text-rose-700 mt-1">
-                {formatoMoneda(gastoTarjetaCredito)}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Desglose Negocio vs Casa */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-amber-700" />
-                <h2 className="font-apanando text-3xl font-bold text-[#181512]">
-                  Gastos Negocio (Apanando)
-                </h2>
-              </div>
-              <span className="text-base font-bold text-rose-700">
-                {formatoMoneda(totalGastosNegocio)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <div className="bg-[#f7f4ee] rounded-xl p-3">
-                <p className="text-[#575047]">Empleados</p>
-                <p className="font-bold text-sm text-[#181512] mt-0.5">
-                  {formatoMoneda(gastosEmpleados)}
-                </p>
-              </div>
-              <div className="bg-[#f7f4ee] rounded-xl p-3">
-                <p className="text-[#575047]">Mercadería</p>
-                <p className="font-bold text-sm text-[#181512] mt-0.5">
-                  {formatoMoneda(gastosMercaderia)}
-                </p>
-              </div>
-              <div className="bg-[#f7f4ee] rounded-xl p-3">
-                <p className="text-[#575047]">Operativos</p>
-                <p className="font-bold text-sm text-[#181512] mt-0.5">
-                  {formatoMoneda(gastosOperativosNegocio)}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Home className="w-5 h-5 text-amber-700" />
-                <h2 className="font-apanando text-3xl font-bold text-[#181512]">
-                  Gastos Casa
-                </h2>
-              </div>
-              <span className="text-base font-bold text-rose-700">
-                {formatoMoneda(totalGastosCasa)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-[#f7f4ee] rounded-xl p-3">
-                <p className="text-[#575047]">
-                  Esenciales (Alquiler, Luz, Gas, Internet, Comida)
-                </p>
-                <p className="font-bold text-sm text-[#181512] mt-0.5">
-                  {formatoMoneda(gastosCasaEsenciales)}
-                </p>
-              </div>
-              <div className="bg-[#f7f4ee] rounded-xl p-3">
-                <p className="text-[#575047]">
-                  Inesperados (Salidas, Ropa, Juntada)
-                </p>
-                <p className="font-bold text-sm text-[#181512] mt-0.5">
-                  {formatoMoneda(gastosCasaInesperados)}
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Formulario + Lista */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form
-            onSubmit={handleSubmit}
-            className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4 h-fit"
-          >
-            <h2 className="font-apanando text-3xl font-bold text-[#181512]">
-              Nuevo movimiento
-            </h2>
-
-            {/* Ámbito: Negocio / Casa */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => cambiarAmbito("negocio")}
-                className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${ambito === "negocio"
-                  ? "bg-[#fbbf24] border-[#f59e0b] text-[#181512]"
-                  : "bg-[#f7f4ee] border-[#181512]/15 text-[#575047]"
-                  }`}
-              >
-                Negocio (Apanando)
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarAmbito("casa")}
-                className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${ambito === "casa"
-                  ? "bg-[#fbbf24] border-[#f59e0b] text-[#181512]"
-                  : "bg-[#f7f4ee] border-[#181512]/15 text-[#575047]"
-                  }`}
-              >
-                Casa
-              </button>
-            </div>
-
-            {/* Tipo: Ingreso / Egreso */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setTipo("ingreso");
-                  setRubro("venta");
-                  setCategoria("Milanesas y Empanadas");
-                }}
-                className={`py-2 rounded-xl text-sm font-semibold border transition cursor-pointer ${tipo === "ingreso"
-                  ? "bg-emerald-600/15 border-emerald-600 text-emerald-800"
-                  : "bg-[#f7f4ee] border-[#181512]/15 text-[#575047]"
-                  }`}
-              >
-                Ingreso
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTipo("egreso");
-                  const nextRubro: RubroTransaccion =
-                    ambito === "casa" ? "esencial_casa" : "mercaderia";
-                  setRubro(nextRubro);
-                  setCategoria(CATEGORIAS_POR_RUBRO[nextRubro][0]);
-                }}
-                className={`py-2 rounded-xl text-sm font-semibold border transition cursor-pointer ${tipo === "egreso"
-                  ? "bg-rose-600/15 border-rose-600 text-rose-800"
-                  : "bg-[#f7f4ee] border-[#181512]/15 text-[#575047]"
-                  }`}
-              >
-                Egreso
-              </button>
-            </div>
-
-            {/* Rubro / Sección */}
-            <div>
-              <label className="block text-xs font-medium text-[#575047] mb-1">
-                Sección / Clasificación
-              </label>
-              <select
-                value={rubro}
-                onChange={(e) =>
-                  cambiarRubro(e.target.value as RubroTransaccion)
-                }
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] focus:outline-none focus:border-[#f59e0b]"
-              >
-                <option value="venta">Ventas / Ingresos</option>
-                <option value="empleados">Negocio · Pago de Empleados</option>
-                <option value="mercaderia">Negocio · Mercadería / Insumos</option>
-                <option value="operativo_negocio">
-                  Negocio · Gastos Operativos / Fijos
-                </option>
-                <option value="esencial_casa">
-                  Casa · Esenciales (Alquiler, Luz, Gas, Internet, Comida)
-                </option>
-                <option value="inesperado_casa">
-                  Casa · Inesperados (Salidas, Ropa, Juntada)
-                </option>
-              </select>
-            </div>
-
-            {/* Medio de pago */}
-            <div>
-              <label className="block text-xs font-medium text-[#575047] mb-1">
-                Medio de pago
-              </label>
-              <select
-                value={medioPago}
-                onChange={(e) => setMedioPago(e.target.value as MedioPago)}
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] focus:outline-none focus:border-[#f59e0b]"
-              >
-                <option value="efectivo">Efectivo</option>
-                <option value="transferencia">Transferencia</option>
-                <option value="debito">Tarjeta de Débito / QR</option>
-                <option value="credito">Tarjeta de Crédito</option>
-                <option value="pedidosya_online">Pedidos Ya / Online</option>
-              </select>
-            </div>
-
-            {/* Monto */}
-            <div>
-              <label className="block text-xs font-medium text-[#575047] mb-1">
-                Monto
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                placeholder="Ej: 18000"
-                value={monto}
-                onChange={(e) => setMonto(e.target.value)}
-                required
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] placeholder:text-[#9c9284] focus:outline-none focus:border-[#f59e0b]"
-              />
-            </div>
-
-            {/* Categoría */}
-            <div>
-              <label className="block text-xs font-medium text-[#575047] mb-1">
-                Categoría
-              </label>
-              <input
-                type="text"
-                list="sugerencias-categoria"
-                placeholder="Ej: Pollo, Alquiler, Comida, Ropa..."
-                value={categoria}
-                onChange={(e) => setCategoria(e.target.value)}
-                required
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] placeholder:text-[#9c9284] focus:outline-none focus:border-[#f59e0b]"
-              />
-              <datalist id="sugerencias-categoria">
-                {(CATEGORIAS_POR_RUBRO[rubro] || []).map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </div>
-
-            {/* Fecha */}
-            <div>
-              <label className="block text-xs font-medium text-[#575047] mb-1">
-                Fecha
-              </label>
-              <input
-                type="date"
-                value={fecha}
-                onChange={(e) => setFecha(e.target.value)}
-                required
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] focus:outline-none focus:border-[#f59e0b]"
-              />
-            </div>
-
-            {/* Descripción */}
-            <div>
-              <label className="block text-xs font-medium text-[#575047] mb-1">
-                Descripción (opcional)
-              </label>
-              <input
-                type="text"
-                placeholder="Ej: Pedido mediodía, supermercado..."
-                value={descripcion}
-                onChange={(e) => setDescripcion(e.target.value)}
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] placeholder:text-[#9c9284] focus:outline-none focus:border-[#f59e0b]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={guardando}
-              className="w-full bg-[#fbbf24] hover:bg-[#f59e0b] disabled:opacity-50 text-[#181512] font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              {guardando ? "Guardando..." : "Registrar movimiento"}
-            </button>
-          </form>
-
-          {/* Listado de movimientos */}
-          <div className="lg:col-span-2 bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-apanando text-3xl font-bold text-[#181512]">
-                Movimientos
-              </h2>
-              <div className="flex flex-wrap gap-1.5">
-                {(["todos", "negocio", "casa"] as const).map((amb) => (
-                  <button
-                    key={amb}
-                    type="button"
-                    onClick={() => setFiltroAmbito(amb)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${filtroAmbito === amb
-                      ? "bg-[#181512] text-white"
-                      : "bg-[#f7f4ee] text-[#575047] hover:bg-[#ebe5d8]"
-                      }`}
-                  >
-                    {amb}
-                  </button>
-                ))}
-                {(["todos", "ingreso", "egreso"] as const).map((op) => (
-                  <button
-                    key={op}
-                    type="button"
-                    onClick={() => setFiltroTipo(op)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${filtroTipo === op
-                      ? "bg-[#fbbf24] text-[#181512]"
-                      : "bg-[#f7f4ee] text-[#575047] hover:bg-[#ebe5d8]"
-                      }`}
-                  >
-                    {op}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {cargando ? (
-              <p className="text-[#575047] text-sm py-8 text-center">
-                Cargando movimientos...
-              </p>
-            ) : transaccionesFiltradas.length === 0 ? (
-              <p className="text-[#575047] text-sm py-8 text-center">
-                Todavía no hay movimientos cargados.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#181512]/10">
-                {transaccionesFiltradas.map((t) => (
-                  <div
-                    key={t.id}
-                    className="py-3 flex items-center justify-between gap-4"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${t.tipo === "ingreso"
-                            ? "bg-emerald-600/15 text-emerald-800"
-                            : "bg-rose-600/15 text-rose-800"
-                            }`}
-                        >
-                          {t.tipo}
-                        </span>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#f7f4ee] border border-[#181512]/10 text-[#575047] uppercase">
-                          {t.ambito}
-                        </span>
-                        <span className="font-semibold text-sm text-[#181512]">
-                          {t.categoria}
-                        </span>
-                        <span className="text-xs text-[#73695c]">
-                          · {t.medio_pago} · {t.fecha}
-                        </span>
-                      </div>
-                      {t.descripcion && (
-                        <p className="text-xs text-[#575047] mt-1">
-                          {t.descripcion}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`font-bold text-sm ${t.tipo === "ingreso"
-                          ? "text-emerald-700"
-                          : "text-rose-700"
-                          }`}
-                      >
-                        {t.tipo === "ingreso" ? "+" : "-"}
-                        {formatoMoneda(Number(t.monto))}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleEliminar(t.id)}
-                        title="Eliminar"
-                        className="text-[#73695c] hover:text-rose-700 transition cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Buscar movimientos por Día, Mes y Año */}
-        <section className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <CalendarSearch className="w-6 h-6 text-amber-700 shrink-0" />
-              <div>
-                <h2 className="font-apanando text-3xl font-bold text-[#181512] leading-none">
-                  Buscar movimientos por fecha
-                </h2>
-                <p className="text-xs text-[#575047] mt-1">
-                  Elegí día, mes o año para revisar un día puntual, un mes entero o todo el año
-                </p>
-              </div>
             </div>
 
             <button
               type="button"
               onClick={limpiarFiltroFecha}
-              className="self-start sm:self-center bg-[#f7f4ee] hover:bg-[#ebe5d8] text-[#181512] border border-[#181512]/15 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              className="bg-[#f7f4ee] hover:bg-[#ebe5d8] text-[#181512] border border-[#181512]/15 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer self-start sm:self-auto"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Ver todo
@@ -1368,7 +1227,7 @@ export default function HomePage() {
               <select
                 value={diaConsulta}
                 onChange={(e) => setDiaConsulta(e.target.value)}
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
               >
                 <option value="todos">Todos los días</option>
                 {diasDisponibles.map((d) => (
@@ -1386,7 +1245,7 @@ export default function HomePage() {
               <select
                 value={mesConsulta}
                 onChange={(e) => setMesConsulta(e.target.value)}
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
               >
                 <option value="todos">Todos los meses</option>
                 {MESES.map((m) => (
@@ -1404,7 +1263,7 @@ export default function HomePage() {
               <select
                 value={anioConsulta}
                 onChange={(e) => setAnioConsulta(e.target.value)}
-                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-sm text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+                className="w-full bg-white border border-[#181512]/20 rounded-xl px-3 py-2 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
               >
                 <option value="todos">Todos los años</option>
                 {aniosDisponibles.map((a) => (
@@ -1416,76 +1275,529 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3.5">
-            <div>
-              <span className="text-xs text-[#575047]">Ingresos del filtro</span>
-              <p className="text-base font-bold text-emerald-700">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3.5">
+              <p className="text-xs text-[#575047]">Ingresos del filtro</p>
+              <p className="text-lg font-bold text-emerald-700 mt-1">
                 {formatoMoneda(ingresosConsulta)}
               </p>
             </div>
-            <div>
-              <span className="text-xs text-[#575047]">Egresos del filtro</span>
-              <p className="text-base font-bold text-rose-700">
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3.5">
+              <p className="text-xs text-[#575047]">Egresos del filtro</p>
+              <p className="text-lg font-bold text-rose-700 mt-1">
                 {formatoMoneda(egresosConsulta)}
               </p>
             </div>
-            <div>
-              <span className="text-xs text-[#575047]">Balance del filtro</span>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3.5">
+              <p className="text-xs text-[#575047]">Caja Efectivo del filtro</p>
               <p
-                className={`text-base font-bold ${balanceConsulta >= 0 ? "text-amber-700" : "text-rose-700"
+                className={`text-lg font-bold mt-1 ${cajaConsulta >= 0 ? "text-emerald-800" : "text-rose-700"
+                  }`}
+              >
+                {formatoMoneda(cajaConsulta)}
+              </p>
+            </div>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3.5">
+              <p className="text-xs text-[#575047]">Balance del filtro</p>
+              <p
+                className={`text-lg font-bold mt-1 ${balanceConsulta >= 0 ? "text-amber-800" : "text-rose-700"
                   }`}
               >
                 {formatoMoneda(balanceConsulta)}
               </p>
             </div>
           </div>
+        </section>
+
+        {/* 3. Planilla en vivo: Subir, Anotar y Correr a la siguiente */}
+        <form
+          onSubmit={handleGuardarPlanillaEnVivo}
+          className={`bg-white/90 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4 transition-all duration-200 ${animandoPlanilla
+            ? "opacity-30 translate-x-3"
+            : "opacity-100 translate-x-0"
+            }`}
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-amber-700" />
+              <div>
+                <h2 className="font-apanando text-3xl font-bold text-[#181512] leading-none">
+                  Planilla en vivo · {nombrePlanillaActiva}
+                </h2>
+                <p className="text-xs text-[#575047] mt-1">
+                  Anotá directo en las celdas o subí un Excel; al guardar podés correr a la siguiente planilla
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label className="text-xs font-semibold text-[#575047]">
+                  Fecha:
+                </label>
+                <input
+                  type="date"
+                  value={fecha}
+                  onChange={(e) => setFecha(e.target.value)}
+                  required
+                  className="bg-white border border-[#181512]/20 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={agregarFilaPlanilla}
+                className="bg-[#f7f4ee] hover:bg-[#ebe5d8] text-[#181512] border border-[#181512]/15 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Agregar fila
+              </button>
+
+              <button
+                type="button"
+                onClick={correrSiguientePlanilla}
+                className="bg-[#f7f4ee] hover:bg-[#ebe5d8] text-[#181512] border border-[#181512]/15 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+              >
+                Correr planilla
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="submit"
+                disabled={guardandoPlanilla}
+                className="bg-[#fbbf24] hover:bg-[#f59e0b] disabled:opacity-50 text-[#181512] font-bold px-4 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {guardandoPlanilla
+                  ? "Guardando..."
+                  : "Guardar y pasar a siguiente"}
+              </button>
+            </div>
+          </div>
+
+          {/* Resumen rápido de la planilla actual */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-2.5">
+              <p className="text-[#575047]">Ventas Efectivo</p>
+              <p className="font-bold text-emerald-800 mt-0.5">
+                {formatoMoneda(vivoVentaEf)}
+              </p>
+            </div>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-2.5">
+              <p className="text-[#575047]">Tarjeta / QR</p>
+              <p className="font-bold text-sky-800 mt-0.5">
+                {formatoMoneda(vivoVentaTarj)}
+              </p>
+            </div>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-2.5">
+              <p className="text-[#575047]">PY Efectivo</p>
+              <p className="font-bold text-emerald-800 mt-0.5">
+                {formatoMoneda(vivoPyEf)}
+              </p>
+            </div>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-2.5">
+              <p className="text-[#575047]">PY Online</p>
+              <p className="font-bold text-[#181512] mt-0.5">
+                {formatoMoneda(vivoPyOn)}
+              </p>
+            </div>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-2.5">
+              <p className="text-[#575047]">Gastos Efectivo</p>
+              <p className="font-bold text-rose-700 mt-0.5">
+                {formatoMoneda(vivoGastoEf)}
+              </p>
+            </div>
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-2.5">
+              <p className="text-[#575047]">Gastos MP / Transf.</p>
+              <p className="font-bold text-indigo-800 mt-0.5">
+                {formatoMoneda(vivoGastoMp)}
+              </p>
+            </div>
+            <div className="bg-[#fde68a]/40 border border-[#f59e0b]/40 rounded-xl p-2.5">
+              <p className="text-[#575047]">Total Caja Planilla</p>
+              <p
+                className={`font-bold mt-0.5 ${vivoTotalCaja >= 0 ? "text-emerald-900" : "text-rose-800"
+                  }`}
+              >
+                {formatoMoneda(vivoTotalCaja)}
+              </p>
+            </div>
+          </div>
+
+          {/* Grilla editable */}
+          <div className="overflow-x-auto max-h-[380px] overflow-y-auto border border-[#181512]/15 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="sticky top-0 z-10 bg-[#f7f4ee] text-[#181512] border-b border-[#181512]/15">
+                <tr>
+                  <th className="py-2 px-2.5 font-bold">Ventas · Efectivo</th>
+                  <th className="py-2 px-2.5 font-bold">Ventas · Tarjeta / QR</th>
+                  <th className="py-2 px-2.5 font-bold">Pedidos Ya · Ef.</th>
+                  <th className="py-2 px-2.5 font-bold">Pedidos Ya · Online</th>
+                  <th className="py-2 px-2.5 font-bold">Gasto · Producto</th>
+                  <th className="py-2 px-2.5 font-bold">Gasto · Efectivo</th>
+                  <th className="py-2 px-2.5 font-bold">
+                    Gasto · Mercado Pago
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#181512]/10 bg-white">
+                {filasPlanilla.map((fila) => (
+                  <tr key={fila.idFila} className="hover:bg-[#f7f4ee]/50">
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        placeholder="0"
+                        value={fila.ventaEfectivo}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "ventaEfectivo",
+                            e.target.value
+                          )
+                        }
+                        className="w-24 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        placeholder="0"
+                        value={fila.ventaTarjetaQr}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "ventaTarjetaQr",
+                            e.target.value
+                          )
+                        }
+                        className="w-28 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        placeholder="0"
+                        value={fila.pyEfectivo}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "pyEfectivo",
+                            e.target.value
+                          )
+                        }
+                        className="w-24 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        placeholder="0"
+                        value={fila.pyOnline}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "pyOnline",
+                            e.target.value
+                          )
+                        }
+                        className="w-24 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="text"
+                        placeholder="Producto / concepto"
+                        value={fila.producto}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "producto",
+                            e.target.value
+                          )
+                        }
+                        className="w-40 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs font-medium focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        placeholder="0"
+                        value={fila.gastoEfectivo}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "gastoEfectivo",
+                            e.target.value
+                          )
+                        }
+                        className="w-24 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        placeholder="0"
+                        value={fila.gastoMercadoPago}
+                        onChange={(e) =>
+                          actualizarCeldaPlanilla(
+                            fila.idFila,
+                            "gastoMercadoPago",
+                            e.target.value
+                          )
+                        }
+                        className="w-28 bg-white border border-[#181512]/15 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[#f59e0b]"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </form>
+
+        {/* 4. Arqueo por medio de pago */}
+        <section className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <CreditCard className="w-5 h-5 text-amber-700" />
+              <h2 className="font-apanando text-3xl font-bold text-[#181512]">
+                Arqueo por medio de pago
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-semibold text-[#575047]">
+                Efectivo a dejar en caja:
+              </label>
+              <input
+                type="number"
+                value={fondoEfectivoADejar}
+                onChange={(e) => setFondoEfectivoADejar(e.target.value)}
+                className="w-32 bg-white border border-[#181512]/20 rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
+              <p className="text-xs text-[#575047]">
+                Total de Caja (Ef. + PY Ef. − Gastos Ef.)
+              </p>
+              <p
+                className={`text-lg font-bold mt-1 ${totalCajaPlanilla >= 0 ? "text-emerald-800" : "text-rose-700"
+                  }`}
+              >
+                {formatoMoneda(totalCajaPlanilla)}
+              </p>
+            </div>
+
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
+              <p className="text-xs text-[#575047]">
+                Disponible (desc. {formatoMoneda(fondoNumerico)})
+              </p>
+              <p className="text-lg font-bold text-amber-800 mt-1">
+                {formatoMoneda(efectivoParaLlevar)}
+              </p>
+            </div>
+
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
+              <p className="text-xs text-[#575047]">Débito / Tarjeta QR</p>
+              <p className="text-lg font-bold text-sky-800 mt-1">
+                {formatoMoneda(tarjetaQrNeto)}
+              </p>
+            </div>
+
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
+              <p className="text-xs text-[#575047]">
+                Transferencia / Mercado Pago
+              </p>
+              <p className="text-lg font-bold text-indigo-800 mt-1">
+                {formatoMoneda(transferenciaNeto)}
+              </p>
+            </div>
+
+            <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-4">
+              <p className="text-xs text-[#575047]">Pedidos Ya Online</p>
+              <p className="text-lg font-bold text-[#181512] mt-1">
+                {formatoMoneda(pedidosYaOnlineNeto)}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* 5. Negocio vs Casa */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-amber-700" />
+                <h3 className="font-apanando text-2xl font-bold text-[#181512]">
+                  Gastos Negocio (Apanando)
+                </h3>
+              </div>
+              <span className="text-base font-bold text-rose-700">
+                {formatoMoneda(totalGastosNegocio)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3">
+                <p className="text-[#575047]">Mercadería</p>
+                <p className="font-bold text-[#181512] mt-1">
+                  {formatoMoneda(gastosMercaderia)}
+                </p>
+              </div>
+              <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3">
+                <p className="text-[#575047]">Empleados</p>
+                <p className="font-bold text-[#181512] mt-1">
+                  {formatoMoneda(gastosEmpleados)}
+                </p>
+              </div>
+              <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3">
+                <p className="text-[#575047]">Operativos</p>
+                <p className="font-bold text-[#181512] mt-1">
+                  {formatoMoneda(gastosOperativosNegocio)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Home className="w-5 h-5 text-amber-700" />
+                <h3 className="font-apanando text-2xl font-bold text-[#181512]">
+                  Gastos Casa
+                </h3>
+              </div>
+              <span className="text-base font-bold text-rose-700">
+                {formatoMoneda(totalGastosCasa)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3">
+                <p className="text-[#575047]">Esenciales</p>
+                <p className="font-bold text-[#181512] mt-1">
+                  {formatoMoneda(gastosCasaEsenciales)}
+                </p>
+              </div>
+              <div className="bg-[#f7f4ee] border border-[#181512]/10 rounded-xl p-3">
+                <p className="text-[#575047]">Inesperados</p>
+                <p className="font-bold text-[#181512] mt-1">
+                  {formatoMoneda(gastosCasaInesperados)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 6. Listado de movimientos */}
+        <section className="bg-white/85 backdrop-blur-sm border border-[#181512]/15 shadow-sm rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <h2 className="font-apanando text-3xl font-bold text-[#181512]">
+              Movimientos ({transaccionesFiltradas.length})
+            </h2>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={filtroTipo}
+                onChange={(e) =>
+                  setFiltroTipo(
+                    e.target.value as "todos" | "ingreso" | "egreso"
+                  )
+                }
+                className="bg-white border border-[#181512]/20 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+              >
+                <option value="todos">Todos los tipos</option>
+                <option value="ingreso">Solo ingresos</option>
+                <option value="egreso">Solo egresos</option>
+              </select>
+
+              <select
+                value={filtroAmbito}
+                onChange={(e) =>
+                  setFiltroAmbito(e.target.value as "todos" | AmbitoTransaccion)
+                }
+                className="bg-white border border-[#181512]/20 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+              >
+                <option value="todos">Negocio + Casa</option>
+                <option value="negocio">Solo Negocio</option>
+                <option value="casa">Solo Casa</option>
+              </select>
+
+              <select
+                value={filtroMedioPago}
+                onChange={(e) =>
+                  setFiltroMedioPago(e.target.value as "todos" | MedioPago)
+                }
+                className="bg-white border border-[#181512]/20 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#181512] focus:outline-none focus:border-[#f59e0b]"
+              >
+                <option value="todos">Todos los medios</option>
+                <option value="efectivo">Efectivo</option>
+                <option value="debito">Tarjeta / QR</option>
+                <option value="transferencia">Transferencia / MP</option>
+                <option value="pedidosya_online">Pedidos Ya Online</option>
+                <option value="credito">Tarjeta de Crédito</option>
+              </select>
+            </div>
+          </div>
 
           {cargando ? (
-            <p className="text-[#575047] text-sm py-6 text-center">
-              Buscando movimientos...
+            <p className="text-sm text-[#575047] py-6 text-center">
+              Cargando movimientos...
             </p>
-          ) : movimientosPorFecha.length === 0 ? (
-            <p className="text-[#575047] text-sm py-6 text-center">
-              No hay movimientos que coincidan con la fecha seleccionada.
+          ) : transaccionesFiltradas.length === 0 ? (
+            <p className="text-sm text-[#575047] py-6 text-center">
+              No hay movimientos para mostrar con estos filtros.
             </p>
           ) : (
-            <div className="divide-y divide-[#181512]/10">
-              {movimientosPorFecha.map((t) => (
+            <div className="divide-y divide-[#181512]/10 max-h-[540px] overflow-y-auto pr-1">
+              {transaccionesFiltradas.map((t) => (
                 <div
                   key={t.id}
-                  className="py-3 flex items-center justify-between gap-4"
+                  className="py-3 flex items-center justify-between gap-3"
                 >
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`text-xs font-bold px-2 py-0.5 rounded-full ${t.tipo === "ingreso"
-                          ? "bg-emerald-600/15 text-emerald-800"
-                          : "bg-rose-600/15 text-rose-800"
-                          }`}
-                      >
-                        {t.tipo}
-                      </span>
-                      <span className="font-semibold text-sm text-[#181512]">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-[#181512]">
                         {t.categoria}
                       </span>
-                      <span className="text-xs font-medium text-[#575047]">
-                        · {t.ambito} · {t.medio_pago} · {t.fecha}
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#f7f4ee] border border-[#181512]/10 text-[#575047] font-semibold">
+                        {t.ambito === "casa" ? "Casa" : "Negocio"} ·{" "}
+                        {etiquetaMedioPago(t.medio_pago)}
+                      </span>
+                      <span className="text-[11px] text-[#786f64]">
+                        {t.fecha}
                       </span>
                     </div>
                     {t.descripcion && (
-                      <p className="text-xs text-[#575047] mt-1">
+                      <p className="text-xs text-[#575047] truncate mt-0.5">
                         {t.descripcion}
                       </p>
                     )}
                   </div>
 
-                  <span
-                    className={`font-bold text-sm ${t.tipo === "ingreso" ? "text-emerald-700" : "text-rose-700"
-                      }`}
-                  >
-                    {t.tipo === "ingreso" ? "+" : "-"}
-                    {formatoMoneda(Number(t.monto))}
-                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span
+                      className={`text-sm font-bold ${t.tipo === "ingreso"
+                        ? "text-emerald-700"
+                        : "text-rose-700"
+                        }`}
+                    >
+                      {t.tipo === "ingreso" ? "+" : "-"}
+                      {formatoMoneda(Number(t.monto))}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEliminar(t.id)}
+                      title="Eliminar"
+                      className="text-[#786f64] hover:text-rose-700 p-1 rounded-lg transition cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
