@@ -71,9 +71,12 @@ const PRODUCTOS_BASE = [
   "Mercaderia",
 ];
 
-function crearFilasIniciales(cantidad = 14): FilaPlanillaEditable[] {
+function crearFilasIniciales(
+  cantidad = 14,
+  prefijo = "init"
+): FilaPlanillaEditable[] {
   return Array.from({ length: cantidad }, (_, idx) => ({
-    idFila: `fila-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    idFila: `fila-${prefijo}-${idx}`,
     producto: PRODUCTOS_BASE[idx] || "",
     ventaEfectivo: "",
     ventaTarjetaQr: "",
@@ -352,7 +355,7 @@ export default function HomePage() {
     setFilasPlanilla((prev) => [
       ...prev,
       {
-        idFila: `fila-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        idFila: `fila-add-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         producto: "",
         ventaEfectivo: "",
         ventaTarjetaQr: "",
@@ -366,8 +369,9 @@ export default function HomePage() {
 
   const correrSiguientePlanilla = () => {
     setAnimandoPlanilla(true);
+    const sello = String(Date.now());
     setTimeout(() => {
-      setFilasPlanilla(crearFilasIniciales(14));
+      setFilasPlanilla(crearFilasIniciales(14, sello));
       setNombrePlanillaActiva(`Planilla (${fecha || "Nueva"})`);
       setAnimandoPlanilla(false);
     }, 220);
@@ -621,7 +625,7 @@ export default function HomePage() {
             gMp > 0
           ) {
             filasCargadasEnGrilla.push({
-              idFila: `imp-${nombreHoja}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+              idFila: `${nombreHoja}-${i}`,
               producto: colProd,
               ventaEfectivo: vEf > 0 ? String(vEf) : "",
               ventaTarjetaQr: vTarj > 0 ? String(vTarj) : "",
