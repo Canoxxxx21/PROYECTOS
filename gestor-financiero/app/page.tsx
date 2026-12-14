@@ -876,37 +876,38 @@ export default function HomePage() {
 
   const balanceNeto = totalIngresos - totalEgresos;
 
-  const ventasEfectivoNegocio = transacciones
+  const fechaReferencia = fecha || new Date().toISOString().slice(0, 10);
+
+  // Caja del día anterior (todo lo anterior a la fecha de trabajo actual)
+  const cajaDiaAnterior = transacciones
     .filter(
       (t) =>
         t.ambito === "negocio" &&
-        t.tipo === "ingreso" &&
         t.medio_pago === "efectivo" &&
-        t.categoria !== "Pedidos Ya"
+        t.fecha < fechaReferencia
     )
-    .reduce((acc, t) => acc + Number(t.monto), 0);
+    .reduce(
+      (acc, t) =>
+        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+      0
+    );
 
-  const pedidosYaEfectivoNegocio = transacciones
+  // Caja neta solo de la fecha seleccionada
+  const cajaDelDiaActual = transacciones
     .filter(
       (t) =>
         t.ambito === "negocio" &&
-        t.tipo === "ingreso" &&
         t.medio_pago === "efectivo" &&
-        t.categoria === "Pedidos Ya"
+        t.fecha === fechaReferencia
     )
-    .reduce((acc, t) => acc + Number(t.monto), 0);
+    .reduce(
+      (acc, t) =>
+        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+      0
+    );
 
-  const gastosEfectivoNegocio = transacciones
-    .filter(
-      (t) =>
-        t.ambito === "negocio" &&
-        t.tipo === "egreso" &&
-        t.medio_pago === "efectivo"
-    )
-    .reduce((acc, t) => acc + Number(t.monto), 0);
-
-  const totalCajaPlanilla =
-    ventasEfectivoNegocio + pedidosYaEfectivoNegocio - gastosEfectivoNegocio;
+  // Arrastre día anterior + movimiento de hoy
+  const totalCajaPlanilla = cajaDiaAnterior + cajaDelDiaActual;
 
   const fondoNumerico = Math.max(0, parseFloat(fondoEfectivoADejar) || 0);
   const efectivoParaLlevar = totalCajaPlanilla - fondoNumerico;
