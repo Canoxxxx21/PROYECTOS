@@ -876,38 +876,43 @@ export default function HomePage() {
 
   const balanceNeto = totalIngresos - totalEgresos;
 
-  const fechaReferencia = fecha || new Date().toISOString().slice(0, 10);
+  const fechaReferencia = fecha || "";
 
   // Caja del día anterior (todo lo anterior a la fecha de trabajo actual)
-  const cajaDiaAnterior = transacciones
-    .filter(
-      (t) =>
-        t.ambito === "negocio" &&
-        t.medio_pago === "efectivo" &&
-        t.fecha < fechaReferencia
-    )
-    .reduce(
-      (acc, t) =>
-        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
-      0
-    );
+  const cajaDiaAnterior = fechaReferencia
+    ? transacciones
+        .filter(
+          (t) =>
+            t.ambito === "negocio" &&
+            t.medio_pago === "efectivo" &&
+            t.fecha < fechaReferencia
+        )
+        .reduce(
+          (acc, t) =>
+            acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+          0
+        )
+    : 0;
 
   // Caja neta solo de la fecha seleccionada
-  const cajaDelDiaActual = transacciones
-    .filter(
-      (t) =>
-        t.ambito === "negocio" &&
-        t.medio_pago === "efectivo" &&
-        t.fecha === fechaReferencia
-    )
-    .reduce(
-      (acc, t) =>
-        acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
-      0
-    );
+  const cajaDelDiaActual = fechaReferencia
+    ? transacciones
+        .filter(
+          (t) =>
+            t.ambito === "negocio" &&
+            t.medio_pago === "efectivo" &&
+            t.fecha === fechaReferencia
+        )
+        .reduce(
+          (acc, t) =>
+            acc + (t.tipo === "ingreso" ? Number(t.monto) : -Number(t.monto)),
+          0
+        )
+    : 0;
 
   // Arrastre día anterior + movimiento de hoy
-  const totalCajaPlanilla = cajaDiaAnterior + cajaDelDiaActual;
+  const cajaAcumuladaConAyer = cajaDiaAnterior + cajaDelDiaActual;
+  const totalCajaPlanilla = cajaAcumuladaConAyer;
 
   const fondoNumerico = Math.max(0, parseFloat(fondoEfectivoADejar) || 0);
   const efectivoParaLlevar = totalCajaPlanilla - fondoNumerico;
